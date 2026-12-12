@@ -3,8 +3,9 @@ import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusItem: NSStatusItem!
-    private var statusBarView: StatusBarMonitorView!
+    private let statusBarRenderer = StatusBarMonitorRenderer()
     private var popover: NSPopover!
+    private var cleanerWindow: NSWindow?
 
     private let settings = AppSettings()
     private var monitor: SystemMonitor!
@@ -39,15 +40,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func setupStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusBarView = StatusBarMonitorView(frame: NSRect(x: 0, y: 0, width: 117, height: 22))
-        statusBarView.autoresizingMask = [.height]
 
         if let button = statusItem.button {
             button.title = ""
+            button.imagePosition = .imageOnly
+            button.imageScaling = .scaleNone
             button.target = self
             button.action = #selector(handleStatusItemClick(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-            button.addSubview(statusBarView)
         }
     }
 
@@ -60,9 +60,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         let rootView = MainPopoverView(
             monitor: monitor,
-            cleanerStore: cleanerStore,
             settings: settings,
             tabRouter: tabRouter,
+            onOpenActivityMonitor: { [weak self] in
+                self?.openActivityMonitor()
+            },
+            onOpenCleanerWindow: { [weak self] in
+                self?.openCleanerWindow(autoScan: true)
+            },
             onQuit: {
                 NSApp.terminate(nil)
             }
@@ -72,23 +77,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         self.popover = popover
     }
 
+    private func openActivityMonitor() {
+        if popover.isShown {
+            popover.performClose(nil)
+        }
+
+        let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.ActivityMonitor")
+            ?? URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app")
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.openApplication(at: appURL, configuration: config)
+    }
+
+    private func openCleanerWindow(autoScan: Bool) {
+        if popover.isShown {
+            popover.performClose(nil)
+        }
+
+        monitor.refreshDiskNow()
+
+        if cleanerWindow == nil {
+            let contentView = DiskCleanerWindowView(
+                monitor: monitor,
+                cleanerStore: cleanerStore,
+                settings: settings
+            )
+            let hostingController = NSHostingController(rootView: contentView)
+
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 920, height: 620),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                backing: .buffered,
+                defer: false
+            )
+            window.title = "NexBar 磁盘空间清理"
+            window.minSize = NSSize(width: 820, height: 540)
+            window.contentViewController = hostingController
+            window.setContentSize(NSSize(width: 920, height: 620))
+            window.isReleasedWhenClosed = false
+            window.center()
+            self.cleanerWindow = window
+        }
+
+        NSApp.activate(ignoringOtherApps: true)
+        cleanerWindow?.makeKeyAndOrderFront(nil)
+
+        if autoScan && cleanerStore.lastScannedAt == nil && !cleanerStore.isScanning {
+            cleanerStore.scan()
+        }
+    }
+
     private func refreshStatusBarView() {
-        guard let statusBarView, let statusItem else { return }
-        statusBarView.update(
+        guard let button = statusItem?.button else { return }
+        button.image = statusBarRenderer.renderTemplateImage(
             cpuUsage: monitor.cpu.totalUsage,
             uploadRate: monitor.network.uploadBytesPerSec,
             downloadRate: monitor.network.downloadBytesPerSec,
             showCPU: settings.showCPUInStatusBar,
             showNetwork: settings.showNetworkInStatusBar
         )
-
-        let width = statusBarView.requiredWidth
-        if abs(statusItem.length - width) > 0.5 {
-            statusItem.length = width
-        }
-        if let button = statusItem.button {
-            statusBarView.frame = NSRect(x: 0, y: 0, width: width, height: button.bounds.height)
-        }
     }
 
     @objc private func handleStatusItemClick(_ sender: AnyObject?) {
@@ -127,7 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         openItem.target = self
         menu.addItem(openItem)
 
-        let scanItem = NSMenuItem(title: "扫描磁盘缓存", action: #selector(openAndScanFromMenu), keyEquivalent: "")
+        let scanItem = NSMenuItem(title: "打开磁盘空间清理", action: #selector(openAndScanFromMenu), keyEquivalent: "")
         scanItem.target = self
         menu.addItem(scanItem)
 
@@ -147,11 +194,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc private func openAndScanFromMenu() {
-        tabRouter.selectedTab = .cleaner
-        if !popover.isShown {
-            togglePopover()
+        openCleanerWindow(autoScan: true)
+        if !cleanerStore.isScanning {
+            cleanerStore.scan()
         }
-        cleanerStore.scan()
     }
 
     @objc private func quitFromMenu() {

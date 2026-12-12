@@ -29,7 +29,7 @@ done
 
 if [[ -z "$VERSION" ]]; then
   VERSION="$(sed -n 's/.*"MARKETING_VERSION"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$PROJECT/project.xcproj" | head -n 1)"
-  VERSION="${VERSION:-1.0.0}"
+  VERSION="${VERSION:-1.0.1}"
 fi
 # Strip optional leading 'v' from tag versions (e.g., v1.0.0 -> 1.0.0)
 VERSION="${VERSION#v}"

@@ -39,11 +39,12 @@ public nonisolated enum ByteRateFormatter {
 
     /// Formats a byte count using macOS file-style units (KB/MB/GB/TB).
     public static func byteCount(_ bytes: Int64) -> String {
+        guard bytes > 0 else { return "0 B" }
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
         formatter.allowedUnits = [.useBytes, .useKB, .useMB, .useGB, .useTB]
         formatter.isAdaptive = true
-        return formatter.string(fromByteCount: max(0, bytes))
+        return formatter.string(fromByteCount: bytes)
     }
 
     public static func byteCount(_ bytes: UInt64) -> String {

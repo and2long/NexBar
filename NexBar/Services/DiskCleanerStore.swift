@@ -20,7 +20,11 @@ final class DiskCleanerStore {
     }
 
     var safeCandidates: [CleanupCandidate] {
-        candidates.filter { $0.safetyStatus.isSafe }
+        candidates.filter { $0.safetyStatus.isSafe && $0.riskLevel == .safe }
+    }
+
+    var cautionCandidates: [CleanupCandidate] {
+        candidates.filter { $0.safetyStatus.isSafe && $0.riskLevel == .caution }
     }
 
     var protectedCandidates: [CleanupCandidate] {
@@ -31,8 +35,20 @@ final class DiskCleanerStore {
         candidates.filter { $0.isSelected && $0.isSelectable }
     }
 
+    var selectedCautionCount: Int {
+        selectedCandidates.filter { $0.riskLevel == .caution }.count
+    }
+
+    var hasSelectedCLIActions: Bool {
+        selectedCandidates.contains { $0.action.isCLI }
+    }
+
     var totalSafeSizeBytes: Int64 {
         safeCandidates.reduce(0) { $0 + $1.sizeBytes }
+    }
+
+    var totalCautionSizeBytes: Int64 {
+        cautionCandidates.reduce(0) { $0 + $1.sizeBytes }
     }
 
     var selectedSizeBytes: Int64 {
@@ -48,18 +64,12 @@ final class DiskCleanerStore {
         isScanning = true
         lastResult = nil
 
-        let includeXcode = settings.cleanXcodeDerivedData
-        let includeFlutter = settings.cleanFlutterCaches
-        let scanRoots = settings.resolvedFlutterScanRootURLs
+        let configuration = settings.scanConfiguration
         let engine = self.engine
 
         Task { [weak self] in
             let report = await Task.detached(priority: .userInitiated) {
-                engine.scan(
-                    includeXcodeDerivedData: includeXcode,
-                    includeFlutterCaches: includeFlutter,
-                    flutterScanRoots: scanRoots
-                )
+                engine.scan(configuration: configuration)
             }.value
 
             guard let self else { return }
@@ -79,7 +89,8 @@ final class DiskCleanerStore {
     }
 
     func setAllSafeSelected(_ selected: Bool) {
-        for index in candidates.indices where candidates[index].isSelectable {
+        for index in candidates.indices
+        where candidates[index].isSelectable && candidates[index].riskLevel == .safe {
             candidates[index].isSelected = selected
         }
     }
@@ -105,10 +116,25 @@ final class DiskCleanerStore {
 
             // Remove cleaned items from the visible list while keeping failed/unselected/protected items.
             let failedPaths = Set(result.failures.map { $0.url.path })
-            let attemptedPaths = Set(itemsToClean.map { $0.url.path })
+            let attemptedIDs = Set(itemsToClean.map { $0.id })
             self.candidates.removeAll { candidate in
-                attemptedPaths.contains(candidate.url.path) && !failedPaths.contains(candidate.url.path)
+                attemptedIDs.contains(candidate.id) && !failedPaths.contains(candidate.url.path)
             }
         }
     }
+
+    #if DEBUG
+    func applyPreviewSnapshot(
+        candidates: [CleanupCandidate],
+        warnings: [String] = [],
+        scannedAt: Date = Date()
+    ) {
+        self.candidates = candidates
+        self.warnings = warnings
+        self.lastScannedAt = scannedAt
+        self.isScanning = false
+        self.isCleaning = false
+        self.lastResult = nil
+    }
+    #endif
 }

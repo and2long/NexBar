@@ -10,6 +10,7 @@ final class AppSettings {
         static let cleanXcodeDerivedData = "nexbar.cleanXcodeDerivedData"
         static let cleanFlutterCaches = "nexbar.cleanFlutterCaches"
         static let flutterScanRoots = "nexbar.flutterScanRoots"
+        static let enabledRuleGroups = "nexbar.enabledRuleGroups"
     }
 
     static let defaultFlutterScanRoot = "~/projects"
@@ -57,6 +58,13 @@ final class AppSettings {
         }
     }
 
+    var enabledRuleGroups: Set<CleanupRuleGroup> {
+        didSet {
+            let rawValues = enabledRuleGroups.map(\.rawValue).sorted()
+            defaults.set(rawValues, forKey: Keys.enabledRuleGroups)
+        }
+    }
+
     var launchAtLogin: Bool = false
     var launchAtLoginError: String?
 
@@ -67,13 +75,28 @@ final class AppSettings {
 
         self.showCPUInStatusBar = defaults.object(forKey: Keys.showCPUInStatusBar) as? Bool ?? true
         self.showNetworkInStatusBar = defaults.object(forKey: Keys.showNetworkInStatusBar) as? Bool ?? true
-        self.cleanXcodeDerivedData = defaults.object(forKey: Keys.cleanXcodeDerivedData) as? Bool ?? true
-        self.cleanFlutterCaches = defaults.object(forKey: Keys.cleanFlutterCaches) as? Bool ?? true
+        let initialCleanXcode = defaults.object(forKey: Keys.cleanXcodeDerivedData) as? Bool ?? true
+        let initialCleanFlutter = defaults.object(forKey: Keys.cleanFlutterCaches) as? Bool ?? true
+        self.cleanXcodeDerivedData = initialCleanXcode
+        self.cleanFlutterCaches = initialCleanFlutter
 
         if let savedRoots = defaults.stringArray(forKey: Keys.flutterScanRoots), !savedRoots.isEmpty {
             self.flutterScanRoots = savedRoots
         } else {
             self.flutterScanRoots = [Self.defaultFlutterScanRoot]
+        }
+
+        if let savedGroups = defaults.stringArray(forKey: Keys.enabledRuleGroups) {
+            self.enabledRuleGroups = Set(savedGroups.compactMap(CleanupRuleGroup.init(rawValue:)))
+        } else {
+            var initialGroups = Set(CleanupRuleGroup.allCases)
+            if !initialCleanXcode {
+                initialGroups.remove(.xcodeAndiOS)
+            }
+            if !initialCleanFlutter {
+                initialGroups.remove(.flutterAndDart)
+            }
+            self.enabledRuleGroups = initialGroups
         }
 
         refreshLaunchAtLoginStatus()
@@ -113,7 +136,26 @@ final class AppSettings {
     }
 
     var resolvedFlutterScanRootURLs: [URL] {
-        [Self.expandPath(Self.defaultFlutterScanRoot)]
+        flutterScanRoots.map { Self.expandPath($0) }
+    }
+
+    func isRuleGroupEnabled(_ group: CleanupRuleGroup) -> Bool {
+        enabledRuleGroups.contains(group)
+    }
+
+    func setRuleGroup(_ group: CleanupRuleGroup, enabled: Bool) {
+        if enabled {
+            enabledRuleGroups.insert(group)
+        } else {
+            enabledRuleGroups.remove(group)
+        }
+    }
+
+    var scanConfiguration: CleanupScanConfiguration {
+        CleanupScanConfiguration(
+            enabledGroups: enabledRuleGroups,
+            flutterScanRoots: resolvedFlutterScanRootURLs
+        )
     }
 
     static func expandPath(_ path: String) -> URL {

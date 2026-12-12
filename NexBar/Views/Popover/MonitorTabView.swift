@@ -2,7 +2,10 @@ import SwiftUI
 
 struct MonitorTabView: View {
     let monitor: SystemMonitor
+    let onOpenActivityMonitor: () -> Void
     let onOpenCleaner: () -> Void
+
+    @State private var isHoveringCPUCard = false
 
     var body: some View {
         VStack(spacing: 10) {
@@ -15,57 +18,87 @@ struct MonitorTabView: View {
     }
 
     private var cpuCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Label("CPU 负载", systemImage: "cpu")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(ByteRateFormatter.percentString(monitor.cpu.totalUsage))
-                    .font(.system(size: 20, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(cpuAccentColor)
-            }
+        Button(action: onOpenActivityMonitor) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline) {
+                    Label("CPU 负载", systemImage: "cpu")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(ByteRateFormatter.percentString(monitor.cpu.totalUsage))
+                        .font(.system(size: 20, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(cpuAccentColor)
+                }
 
-            SparklineView(
-                series: [
-                    SparklineSeries(values: monitor.cpuHistory.values, color: cpuAccentColor, fillOpacity: 0.18)
-                ],
-                maxValue: 1.0
-            )
-            .frame(height: 52)
-            .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 6))
+                SparklineView(
+                    series: [
+                        SparklineSeries(values: monitor.cpuHistory.values, color: cpuAccentColor, fillOpacity: 0.18)
+                    ],
+                    maxValue: 1.0
+                )
+                .frame(height: 52)
+                .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 6))
 
-            HStack(spacing: 12) {
-                metricPill(title: "用户", value: ByteRateFormatter.percentString(monitor.cpu.userUsage), color: .blue)
-                metricPill(title: "系统", value: ByteRateFormatter.percentString(monitor.cpu.systemUsage), color: .orange)
-                metricPill(title: "空闲", value: ByteRateFormatter.percentString(monitor.cpu.idleUsage), color: .secondary)
-            }
+                HStack(spacing: 12) {
+                    metricPill(title: "用户", value: ByteRateFormatter.percentString(monitor.cpu.userUsage), color: .blue)
+                    metricPill(title: "系统", value: ByteRateFormatter.percentString(monitor.cpu.systemUsage), color: .orange)
+                    metricPill(title: "空闲", value: ByteRateFormatter.percentString(monitor.cpu.idleUsage), color: .secondary)
+                    if monitor.cpu.perCoreUsage.isEmpty {
+                        Spacer()
+                        activityMonitorLinkLabel
+                    }
+                }
 
-            if !monitor.cpu.perCoreUsage.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("各核心占用 (\(monitor.cpu.perCoreUsage.count) 核)")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
-                    HStack(alignment: .bottom, spacing: 3) {
-                        ForEach(Array(monitor.cpu.perCoreUsage.enumerated()), id: \.offset) { _, usage in
-                            GeometryReader { geo in
-                                ZStack(alignment: .bottom) {
-                                    RoundedRectangle(cornerRadius: 2)
-                                        .fill(Color.primary.opacity(0.08))
-                                    RoundedRectangle(cornerRadius: 2)
-                                        .fill(barColor(for: usage))
-                                        .frame(height: max(2, geo.size.height * CGFloat(usage)))
+                if !monitor.cpu.perCoreUsage.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("各核心占用 (\(monitor.cpu.perCoreUsage.count) 核)")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.tertiary)
+                            Spacer()
+                            activityMonitorLinkLabel
+                        }
+                        HStack(alignment: .bottom, spacing: 3) {
+                            ForEach(Array(monitor.cpu.perCoreUsage.enumerated()), id: \.offset) { _, usage in
+                                GeometryReader { geo in
+                                    ZStack(alignment: .bottom) {
+                                        RoundedRectangle(cornerRadius: 2)
+                                            .fill(Color.primary.opacity(0.08))
+                                        RoundedRectangle(cornerRadius: 2)
+                                            .fill(barColor(for: usage))
+                                            .frame(height: max(2, geo.size.height * CGFloat(usage)))
+                                    }
                                 }
                             }
                         }
+                        .frame(height: 22)
                     }
-                    .frame(height: 22)
                 }
             }
+            .padding(12)
+            .background(
+                (isHoveringCPUCard ? Color.primary.opacity(0.08) : Color.clear),
+                in: RoundedRectangle(cornerRadius: 10)
+            )
+            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
+            .contentShape(RoundedRectangle(cornerRadius: 10))
         }
-        .padding(12)
-        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            isHoveringCPUCard = hovering
+        }
+        .help("点击打开活动监视器")
+    }
+
+    private var activityMonitorLinkLabel: some View {
+        HStack(spacing: 3) {
+            Text("活动监视器")
+            Image(systemName: "arrow.up.right")
+                .font(.system(size: 9, weight: .semibold))
+        }
+        .font(.system(size: 10.5, weight: .medium))
+        .foregroundStyle(Color.accentColor)
     }
 
     private var networkCard: some View {
@@ -152,7 +185,7 @@ struct MonitorTabView: View {
     private var diskCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("系统磁盘空间", systemImage: "internaldrive")
+                Label("磁盘空间", systemImage: "internaldrive")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -181,8 +214,9 @@ struct MonitorTabView: View {
                 Spacer()
                 Button(action: onOpenCleaner) {
                     HStack(spacing: 3) {
-                        Text("去清理缓存")
-                        Image(systemName: "arrow.right")
+                        Text("管理与清理")
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 9.5, weight: .semibold))
                     }
                     .font(.system(size: 11, weight: .medium))
                 }

@@ -3,7 +3,6 @@ import SwiftUI
 
 enum PopoverTab: String, CaseIterable, Identifiable {
     case monitor = "监控"
-    case cleaner = "清理"
     case settings = "设置"
 
     var id: String { rawValue }
@@ -16,9 +15,10 @@ final class PopoverTabRouter {
 
 struct MainPopoverView: View {
     let monitor: SystemMonitor
-    let cleanerStore: DiskCleanerStore
     let settings: AppSettings
     let tabRouter: PopoverTabRouter
+    let onOpenActivityMonitor: () -> Void
+    let onOpenCleanerWindow: () -> Void
     let onQuit: () -> Void
 
     var body: some View {
@@ -33,20 +33,8 @@ struct MainPopoverView: View {
                 case .monitor:
                     MonitorTabView(
                         monitor: monitor,
-                        onOpenCleaner: {
-                            tabRouter.selectedTab = .cleaner
-                            if cleanerStore.lastScannedAt == nil && !cleanerStore.isScanning {
-                                cleanerStore.scan()
-                            }
-                        }
-                    )
-                case .cleaner:
-                    CleanerTabView(
-                        cleanerStore: cleanerStore,
-                        settings: settings,
-                        onOpenSettings: {
-                            tabRouter.selectedTab = .settings
-                        }
+                        onOpenActivityMonitor: onOpenActivityMonitor,
+                        onOpenCleaner: onOpenCleanerWindow
                     )
                 case .settings:
                     SettingsTabView(

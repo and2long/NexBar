@@ -18,7 +18,9 @@ struct NexBarCoreTests {
         testCPUSamplerMath()
         testNetworkSamplerMath()
         testFlutterPubspecDetection()
+        testSimulatorRuntimeJSONParsing()
         try testDiskCleanerEndToEnd()
+        try testDeveloperRulesAndRiskTiers()
 
         if failures.isEmpty {
             print("ALL NEXBAR CORE TESTS PASSED")
@@ -224,11 +226,125 @@ struct NexBarCoreTests {
 
         expect(result.deletedCount == 4, "Should delete exactly 4 safe directories, got \(result.deletedCount)")
         expect(result.failures.count == 2, "Should refuse 2 protected directories (symlink + git-tracked), got \(result.failures.count)")
-        expect(!fm.fileExists(atPath: derivedData.path), "DerivedData should be deleted")
+        expect(fm.fileExists(atPath: derivedData.path), "DerivedData shell directory should be preserved")
+        expect(!fm.fileExists(atPath: derivedData.appendingPathComponent("artifact.bin").path), "DerivedData contents should be cleared")
         expect(!fm.fileExists(atPath: normalFlutter.appendingPathComponent("build").path), "normal_flutter/build should be deleted")
         expect(!fm.fileExists(atPath: gitFlutter.appendingPathComponent(".dart_tool").path), "git_flutter/.dart_tool should be deleted")
         expect(fm.fileExists(atPath: gitFlutter.appendingPathComponent("build/tracked.txt").path), "Git-tracked file MUST survive")
         expect(fm.fileExists(atPath: outsideTarget.path), "Symlink target outside project MUST survive")
+    }
+
+    static func testSimulatorRuntimeJSONParsing() {
+        let sampleJSON = """
+        {
+          "9A0948CC-C2DB-4BC2-97DE-089FF99B4D04": {
+            "build": "24B8117",
+            "deletable": true,
+            "identifier": "9A0948CC-C2DB-4BC2-97DE-089FF99B4D04",
+            "path": "/Library/Developer/CoreSimulator/Images/iOS_27_2.dmg",
+            "platformIdentifier": "com.apple.platform.iphonesimulator",
+            "sizeBytes": 8315434484,
+            "version": "27.2"
+          },
+          "C0BC5C16-CA47-420D-9A03-5B1B7D80FC96": {
+            "build": "24A434",
+            "deletable": false,
+            "identifier": "C0BC5C16-CA47-420D-9A03-5B1B7D80FC96",
+            "platformIdentifier": "com.apple.platform.watchsimulator",
+            "sizeBytes": 2000000000,
+            "version": "12.0"
+          }
+        }
+        """
+        let runtimes = DiskCleanerEngine.parseSimulatorRuntimesJSON(Data(sampleJSON.utf8))
+        expect(runtimes.count == 2, "Expected 2 parsed runtimes, got \(runtimes.count)")
+        expect(runtimes[0].platformName == "iOS", "Expected iOS platform first by size")
+        expect(runtimes[0].displayTitle == "iOS 27.2 (24B8117)", "Unexpected displayTitle: \(runtimes[0].displayTitle)")
+        expect(runtimes[0].sizeBytes == 8_315_434_484, "Unexpected sizeBytes")
+        expect(runtimes[0].deletable == true, "Expected deletable=true")
+        expect(runtimes[1].platformName == "watchOS", "Expected watchOS platform")
+        expect(runtimes[1].deletable == false, "Expected deletable=false")
+    }
+
+    static func testDeveloperRulesAndRiskTiers() throws {
+        let fm = FileManager.default
+        let rawTemp = fm.temporaryDirectory.appendingPathComponent("NexBarDevRulesTests-\(UUID().uuidString)")
+        try fm.createDirectory(at: rawTemp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: rawTemp) }
+
+        guard let tempRoot = DiskCleanerEngine.canonicalURL(rawTemp) else {
+            expect(false, "Failed to resolve canonical temp root")
+            return
+        }
+
+        let fakeHome = tempRoot.appendingPathComponent("home")
+
+        // Safe caches
+        let gradleCache = fakeHome.appendingPathComponent(".gradle/caches")
+        let pipCache = fakeHome.appendingPathComponent("Library/Caches/pip")
+        let tinyCache = fakeHome.appendingPathComponent(".dartServer")
+        try fm.createDirectory(at: gradleCache, withIntermediateDirectories: true)
+        try fm.createDirectory(at: pipCache, withIntermediateDirectories: true)
+        try fm.createDirectory(at: tinyCache, withIntermediateDirectories: true)
+        try Data(repeating: 0x11, count: 16_384).write(to: gradleCache.appendingPathComponent("deps.jar"))
+        try Data(repeating: 0x22, count: 8_192).write(to: pipCache.appendingPathComponent("wheel.whl"))
+        try Data(repeating: 0x33, count: 64).write(to: tinyCache.appendingPathComponent("tiny.dat"))
+
+        // Caution items: AVD (.avd + .ini) and multi-version Flutter under asdf
+        let avdDir = fakeHome.appendingPathComponent(".android/avd/Pixel_Test.avd")
+        let avdIni = fakeHome.appendingPathComponent(".android/avd/Pixel_Test.ini")
+        try fm.createDirectory(at: avdDir, withIntermediateDirectories: true)
+        try Data(repeating: 0x44, count: 32_768).write(to: avdDir.appendingPathComponent("userdata.img"))
+        try "avd.ini.encoding=UTF-8\n".write(to: avdIni, atomically: true, encoding: .utf8)
+
+        let flutterOld = fakeHome.appendingPathComponent(".asdf/installs/flutter/3.29.3-stable")
+        let flutterNew = fakeHome.appendingPathComponent(".asdf/installs/flutter/3.47.7-stable")
+        try fm.createDirectory(at: flutterOld, withIntermediateDirectories: true)
+        try fm.createDirectory(at: flutterNew, withIntermediateDirectories: true)
+        try Data(repeating: 0x55, count: 12_288).write(to: flutterOld.appendingPathComponent("sdk.bin"))
+        try Data(repeating: 0x66, count: 20_480).write(to: flutterNew.appendingPathComponent("sdk.bin"))
+
+        let engine = DiskCleanerEngine()
+        let config = CleanupScanConfiguration(
+            enabledGroups: Set(CleanupRuleGroup.allCases),
+            flutterScanRoots: [],
+            minimumSizeBytes: 5_000,
+            includeCLIProviders: false
+        )
+        let report = engine.scan(configuration: config, homeDirectory: fakeHome)
+
+        // Verify tiny cache (< 5000 bytes) was filtered out
+        expect(!report.candidates.contains { $0.url.path == tinyCache.path }, "Tiny cache below minimumSizeBytes should be skipped")
+
+        // Verify Safe vs Caution segmentation and default selection
+        expect(report.safeCandidates.count == 2, "Expected 2 safe candidates, got \(report.safeCandidates.count)")
+        expect(report.cautionCandidates.count == 3, "Expected 3 caution candidates (1 AVD + 2 Flutter), got \(report.cautionCandidates.count)")
+        expect(report.safeCandidates.allSatisfy { $0.isSelected }, "Safe candidates should be selected by default")
+        expect(report.cautionCandidates.allSatisfy { !$0.isSelected }, "Caution candidates must NOT be selected by default")
+
+        // Verify descending size order within each section
+        if report.safeCandidates.count == 2 {
+            expect(report.safeCandidates[0].sizeBytes >= report.safeCandidates[1].sizeBytes, "Safe candidates must be sorted by size descending")
+        }
+        if report.cautionCandidates.count == 3 {
+            expect(report.cautionCandidates[0].sizeBytes >= report.cautionCandidates[1].sizeBytes, "Caution candidates must be sorted by size descending")
+            expect(report.cautionCandidates[1].sizeBytes >= report.cautionCandidates[2].sizeBytes, "Caution candidates must be sorted by size descending")
+        }
+
+        // Clean default-selected safe items + explicitly select AVD to verify .avd + .ini cleanup
+        var toClean = report.candidates
+        if let avdIndex = toClean.firstIndex(where: { $0.url.path == avdDir.path }) {
+            toClean[avdIndex].isSelected = true
+        }
+        let result = engine.clean(candidates: toClean, mode: .permanent)
+        expect(result.deletedCount == 3, "Expected 3 cleaned items (gradle, pip, avd), got \(result.deletedCount)")
+        expect(result.failures.isEmpty, "Expected 0 failures, got \(result.failures)")
+        expect(!fm.fileExists(atPath: gradleCache.path), "Gradle cache should be removed")
+        expect(fm.fileExists(atPath: pipCache.path), "pip cache shell directory should remain")
+        expect(!fm.fileExists(atPath: pipCache.appendingPathComponent("wheel.whl").path), "pip cache contents should be cleared")
+        expect(!fm.fileExists(atPath: avdDir.path), "AVD directory should be removed")
+        expect(!fm.fileExists(atPath: avdIni.path), "AVD companion .ini should also be removed")
+        expect(fm.fileExists(atPath: flutterOld.path), "Unselected caution Flutter version must survive")
     }
 
     static func runGit(_ args: [String], in directory: URL) throws {

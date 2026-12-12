@@ -11,7 +11,6 @@ struct SettingsTabView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     generalSection(settings: $bindableSettings)
-                    cleanerRulesSection(settings: $bindableSettings)
                 }
                 .padding(12)
             }
@@ -46,41 +45,12 @@ struct SettingsTabView: View {
                     .foregroundStyle(.orange)
             }
 
-            Toggle("状态栏显示 CPU 负载", isOn: settings.showCPUInStatusBar)
+            Toggle("显示 CPU 负载", isOn: settings.showCPUInStatusBar)
                 .font(.system(size: 12))
-            Toggle("状态栏显示上下行网速", isOn: settings.showNetworkInStatusBar)
+            Toggle("显示上下行网速", isOn: settings.showNetworkInStatusBar)
                 .font(.system(size: 12))
         }
-        .padding(12)
-        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
-    }
-
-    private func cleanerRulesSection(settings: Bindable<AppSettings>) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("磁盘清理规则")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.secondary)
-
-            Toggle(isOn: settings.cleanXcodeDerivedData) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Xcode DerivedData")
-                        .font(.system(size: 12, weight: .medium))
-                    Text("~/Library/Developer/Xcode/DerivedData")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            Toggle(isOn: settings.cleanFlutterCaches) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Flutter 项目缓存")
-                        .font(.system(size: 12, weight: .medium))
-                    Text("~/projects（自动识别 sdk: flutter，清理 .dart_tool 与 build）")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
         .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
     }
